@@ -138,4 +138,6 @@ const ROUTES = [
   ["tv", "Trans-Harbour, Vashi", "TNA DIGH AIRL RABE GNSL KPHN TUH SNPD VSHI".split(' ')],
   ["vd", "Vasai, Diva and Panvel", "BSR JCNR KARD KHBV BIRD KOPR DIVA DTVL NIIJ TPND NVRD KLMC PNVL".split(' ')],
 ];
-if (typeof module !== 'undefined') module.exports = { STATIONS, ROUTES };
+// Daily trip: [line id, one end, other end]. The alert is for whichever end you are heading to.
+const COMMUTE = ['ck', 'TNA', 'CRD'];
+if (typeof module !== 'undefined') module.exports = { STATIONS, ROUTES, COMMUTE };

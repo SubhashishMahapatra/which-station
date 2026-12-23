@@ -23,7 +23,7 @@ button,select{font:inherit;color:inherit;min-height:44px;cursor:pointer}
 .board{background:var(--board);color:var(--on);padding:calc(env(safe-area-inset-top) + 8px) 0 0}
 .board>*{padding-inline:max(18px,env(safe-area-inset-left))}
 .bar{display:flex;gap:10px;align-items:center;justify-content:space-between}
-.bar select{flex:0 1 auto;max-width:75%;border:0;border-bottom:2px solid var(--on);background:none;border-radius:0;font-size:16px;font-weight:600;text-overflow:ellipsis}
+.bar select{appearance:none;-webkit-appearance:none;flex:0 1 auto;padding:0 30px 0 0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%2315130a' stroke-width='2.5'/%3E%3C/svg%3E") no-repeat right 4px center!important;max-width:75%;border:0;border-bottom:2px solid var(--on);background:none;border-radius:0;font-size:16px;font-weight:600;text-overflow:ellipsis}
 .bar select option{color:#15130a;background:#fff}
 .bar button{border:0;background:none;font-weight:600;text-decoration:underline;text-underline-offset:4px;padding:0}
 .now{padding-block:14px 16px;min-height:166px}
@@ -89,15 +89,17 @@ dialog input{width:24px;height:24px;accent-color:var(--stop);flex:none}
   </div>
 </header>
 <main id="scroll"><ul id="list"></ul>
-  <div id="intro"><p>Open it on the train and it shows the station you are at, the next one and the one you just left.</p><p>Tap any station in the list to get an alert before it.</p><p>Covers Western to Dahanu Road, Central to Kasara and Khopoli, Harbour, Trans-Harbour, and Vasai to Diva and Panvel. The Uran line and the metro are not included.</p></div></main>
+  <div id="intro"><p>Open it on the train and it shows the station you are at, the next one and the one you just left.</p><p>You get an alert before Currey Road on the way in and before Thane on the way home. For a different stop, tap it in the list.</p><p>Covers Western to Dahanu Road, Central to Kasara and Khopoli, Harbour, Trans-Harbour, and Vasai to Diva and Panvel. The Uran line and the metro are not included.</p></div></main>
 <footer id="foot"><span id="status">Location is not on yet</span><button id="center" hidden>Show train</button><button id="demoOff" hidden>End demo</button></footer>
 
 <dialog id="stDlg"><h2 id="stName"></h2><p id="stInfo"></p>
   <button id="stSet"></button><button id="stFix">I am at this station now, save its position</button><button id="stUnfix">Go back to the original position</button><button data-x>Close</button></dialog>
-<dialog id="opDlg"><h2>Options</h2><p id="offline"></p>
+<dialog id="opDlg"><h2>Options</h2><p id="offline"></p><p>Version 3</p>
   <button id="install" hidden>Install on this phone</button>
   <label for="wake">Keep the screen on<input type="checkbox" id="wake"></label>
-  <button id="demo">Try a demo ride, Dadar to Andheri</button>
+  <label for="trip">Daily trip alerts, Thane and Currey Road<input type="checkbox" id="trip"></label>
+  <button id="flip">Wrong direction? Turn it round</button>
+  <button id="demo">Try a demo ride, Thane to Currey Road</button>
   <button id="unmine">Clear my stop</button>
   <button id="clearFix">Clear station positions I saved</button>
   <button data-x>Close</button></dialog>
@@ -115,9 +117,9 @@ const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute:
 
 let fixes = get('fixes', {}), mine = get('mine', null);
 let live = new Tracker(STATIONS, ROUTES, fixes);
-live.pin = get('pin', null);
-live.load(get('ride', null), Date.now());
-let real = live, demo = null, watch = null, lastFix = 0, rough = 0, error = '', drawn = '', touched = 0, rang = null, audio = null, lock = null, asked = 0, savedAt = 0;
+live.pin = get('pin', null); live.trip = get('trip', true) ? COMMUTE : null;
+live.load(get('ride3', null), Date.now());
+let real = live, demo = null, watch = null, lastFix = 0, fresh = false, error = '', drawn = '', touched = 0, rang = null, audio = null, lock = null, asked = 0, savedAt = 0;
 
 $('line').innerHTML = '<option value="">Finding the line</option>' + live.routes.map(r => `<option value="${r.id}">${r.name}</option>`).join('');
 $('line').value = live.pin || '';
@@ -127,13 +129,14 @@ $('line').onchange = e => { live.pin = e.target.value || null; if (!demo) put('p
 const gps = { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 };
 function onFix(p) {
   const c = p.coords;
-  if (Math.abs(Date.now() - p.timestamp) > 6e5 && p.timestamp > 1e12) return;  // an old cached position
-  error = ''; lastFix = Date.now();
-  rough = c.accuracy > 800 ? c.accuracy : 0;
-  if (!rough) {
-    real.update({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, t: lastFix });
-    if (lastFix - savedAt > 5000) { savedAt = lastFix; put('ride', real.save()); }
-  }
+  // Phones often hand over an old remembered position first. Never treat that as where you are now.
+  const age = Date.now() - p.timestamp;
+  if (age > 10000 && age < 864e5) return;
+  const now = Date.now();
+  real.update({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, heading: Number.isFinite(c.heading) ? c.heading : null, t: now });
+  if (real.last.t !== now) return;                 // too rough to use
+  error = ''; lastFix = now; fresh = true;
+  if (lastFix - savedAt > 5000) { savedAt = lastFix; put('ride3', real.save()); }
   if (!demo) render();
 }
 function onErr(e) {
@@ -146,12 +149,14 @@ function start() {
   error = 'searching'; put('started', 1);
   if (watch != null) navigator.geolocation.clearWatch(watch);
   watch = navigator.geolocation.watchPosition(onFix, onErr, gps);
+  // A quick rough position from the network, if there is any, while GPS warms up.
+  navigator.geolocation.getCurrentPosition(onFix, () => {}, { enableHighAccuracy: false, maximumAge: 5000, timeout: 15000 });
   render(); keepAwake();
 }
 $('go').onclick = start;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (real.last) put('ride', real.save()); return; }
-  touched = 0; keepAwake(); if (get('started')) start();
+  if (document.hidden) { if (real.last) put('ride3', real.save()); return; }
+  touched = 0; fresh = false; keepAwake(); if (get('started')) start();
 });
 async function keepAwake() {
   try { if (get('wake', true) && watch != null && !document.hidden && (!lock || lock.released)) lock = await navigator.wakeLock.request('screen'); } catch {}
@@ -171,9 +176,18 @@ function render() {
   $('sides').hidden = true;
   if (!demo && error === 'denied') { board('Location is off', 'Allow location', 'Allow location for this app in your phone settings, then try again.', 'Try again'); return list({ mode: 'none' }); }
   if (error === 'insecure' && !demo) { board('Cannot use GPS here', 'Open the web link', 'GPS only works when the app is opened from its https address.', null); return list({ mode: 'none' }); }
+  // No live GPS: say so, and don't claim a next station or a direction.
+  if (!demo && s.mode !== 'none' && (!fresh || Date.now() - lastFix > 40000)) {
+    const n = s.near[0], secs = Math.round((Date.now() - s.t) / 1000);
+    board('Waiting for GPS', 'Finding you', `Last seen near ${short(n.code)}, ${secs < 90 ? secs + ' s' : Math.round(secs / 60) + ' min'} ago. Hold the phone near a door or window.`, null);
+    $('alarm').hidden = true; return list({ mode: 'none' });
+  }
+  if (s.rough) {
+    board('Somewhere near', short(s.near[0].code), `Rough location, within ${far(s.acc)}. Waiting for better GPS.`, null);
+    $('alarm').hidden = true; return list({ ...s, mode: 'off' });
+  }
   if (s.mode === 'none') {
-    if (rough) board('Only a rough location', 'Turn on precise location', 'The phone is giving an area, not a point. Turn on precise location for this app.', null);
-    else if (watch != null) board('Please wait', 'Finding you', 'With no internet, the first fix can take about a minute. Stay near a door or window.', null);
+    if (watch != null) board('Please wait', 'Finding you', 'With no internet, the first fix can take about a minute. Stay near a door or window.', null);
     return list(s);
   }
   if (s.mode === 'off') {
@@ -185,7 +199,7 @@ function render() {
   const orName = c => [c, ...(s.or || [])].map(short).join(' or ');
   if (!s.dir) {
     const c = s.at || s.near.find(n => live.cur.codes.includes(n.code))?.code || s.low, d = Math.abs(live.cur.at[live.cur.codes.indexOf(c)] - s.pos);
-    board(s.at ? 'You are at' : 'Nearest station', short(c), s.at ? 'Next station shows once the train moves.' : `${far(d)} away`, null);
+    board(s.at ? 'You are at' : 'Nearest station', short(c), s.at ? mineText(s) || 'Next station shows once the train moves.' : `${far(d)} away`, null);
     sides(`Towards ${short(s.first)}`, s.low ? short(s.low) : 'End of the line', `Towards ${short(s.lastStop)}`, s.high ? short(s.high) : 'End of the line');
   } else {
     const left = s.prev && live.seen[s.prev] && s.t - live.seen[s.prev] < 36e5 ? `Just left, ${clock(live.seen[s.prev])}` : s.at ? 'Previous station' : 'Just left';
@@ -197,23 +211,26 @@ function render() {
       const mins = s.nextMin == null ? '' : s.nextMin < 1 ? ', less than a minute' : `, about ${Math.round(s.nextMin)} min`;
       board('Next station', orName(s.next), far(s.nextM) + mins, null);
       sides(left, short(s.prev), s.or.length ? `Going` : 'After that', s.or.length ? way : after(s.next));
-      const m = mineText(s); if (m && s.next !== mine) $('meta').textContent += `. ${m}`;
+      const m = mineText(s); if (m && s.next !== onCur(target(s))) $('meta').textContent += `. ${m}`;
     }
   }
   ring(s); list(s);
 }
+// A stop you tapped comes first, then the daily trip.
+const target = s => mine || live.tripStop(s);
 const onCur = c => c && live.cur ? live.cur.codes.find(x => x === c || short(x) === short(c)) : null;
 function mineText(s) {
-  const c = onCur(mine), q = c && live.remaining(c, s);
+  const c = onCur(target(s)), q = c && live.remaining(c, s);
   return !q || !q.stops ? '' : `${short(c)} in ${q.stops} ${q.stops > 1 ? 'stations' : 'station'}`;
 }
 function ring(s) {
-  const c = onCur(mine), near = s.mode === 'line' && c && s.dir && ((s.next === c && s.nextM < 1800) || s.at === c);
+  if (mine && s.dir && !s.at && onCur(mine) === s.prev && live.seen[s.prev]) { mine = null; if (!demo) put('mine', null); }  // stop reached
+  const c = onCur(target(s)), near = s.mode === 'line' && c && s.dir && ((s.next === c && s.nextM < 1800) || s.at === c);
   if (!near) { $('alarm').hidden = true; rang = null; return; }
   $('alarmText').textContent = s.at === c ? `${short(c)}: this is your stop` : `${short(c)} is next. Get ready.`;
-  if (rang === 'off') return;
+  if (rang === 'off:' + c) return;
   $('alarm').hidden = false;
-  if (!rang) { rang = 'on'; beep(); navigator.vibrate?.([400, 200, 400, 200, 700]); }
+  if (rang !== c) { rang = c; beep(); navigator.vibrate?.([400, 200, 400, 200, 700]); }
 }
 function beep() {
   if (!audio) return; audio.resume();
@@ -223,7 +240,9 @@ function beep() {
     o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .3);
   });
 }
-$('alarmOff').onclick = () => { rang = 'off'; $('alarm').hidden = true; };
+// Phones allow sound only after a tap, so any tap in the app switches it on.
+addEventListener('click', () => { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {} }, true);
+$('alarmOff').onclick = () => { rang = 'off:' + rang; $('alarm').hidden = true; };
 
 function list(s) {
   const ul = $('list');
@@ -232,7 +251,7 @@ function list(s) {
     ul.innerHTML = s.mode === 'off' ? s.near.map(n => `<li><button data-c="${n.code}"><time></time><i></i><b>${n.name}</b><span class="km">${far(n.d)}</span></button></li>`).join('') : '';
     return;
   }
-  const r = live.cur, flip = s.dir < 0, codes = flip ? [...r.codes].reverse() : r.codes, id = r.id + flip, my = onCur(mine);
+  const r = live.cur, flip = s.dir < 0, codes = flip ? [...r.codes].reverse() : r.codes, id = r.id + flip, my = onCur(target(s));
   if (drawn !== id) {
     drawn = id; ul.className = 'track'; touched = 0;
     ul.innerHTML = codes.map(c => `<li><button data-c="${c}"><time></time><i></i><b>${short(c)}</b><em></em></button></li>`).join('') +
@@ -268,11 +287,10 @@ $('list').onclick = e => {
 };
 $('stSet').onclick = () => {
   mine = onCur(mine) === pick || mine === pick ? null : pick; put('mine', mine); rang = null;
-  try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {}
   $('stDlg').close(); render();
 };
 function rebuild() {
-  put('fixes', fixes); const old = real, t = new Tracker(STATIONS, ROUTES, fixes); t.pin = old.pin;
+  put('fixes', fixes); const old = real, t = new Tracker(STATIONS, ROUTES, fixes); t.pin = old.pin; t.trip = old.trip;
   if (old.last) { t.seen = old.seen; t.update(old.last); t.seen = old.seen; }
   real = t; if (!demo) live = t; drawn = ''; render();
 }
@@ -281,12 +299,14 @@ $('stUnfix').onclick = () => { delete fixes[pick]; $('stDlg').close(); rebuild()
 
 /* ---------- Options ---------- */
 $('opts').onclick = async () => {
-  $('wake').checked = get('wake', true); $('unmine').hidden = !mine; $('clearFix').hidden = !Object.keys(fixes).length;
+  $('wake').checked = get('wake', true); $('trip').checked = !!real.trip; $('unmine').hidden = !mine; $('flip').hidden = !!demo || !fresh || !live.state().dir; $('clearFix').hidden = !Object.keys(fixes).length;
   let ok = false; try { ok = !!(await caches.match('index.html')) && !!navigator.serviceWorker?.controller; } catch {}
   $('offline').textContent = ok ? 'Saved on this phone. It opens without internet.' : 'Not saved for offline yet. Keep it open with internet for a few seconds, then close and open it once.';
   $('opDlg').showModal();
 };
 $('wake').onchange = e => { put('wake', e.target.checked); if (e.target.checked) keepAwake(); else { lock?.release(); lock = null; } };
+$('trip').onchange = e => { put('trip', e.target.checked); real.trip = e.target.checked ? COMMUTE : null; live.trip = real.trip; render(); };
+$('flip').onclick = () => { live.flip(); $('opDlg').close(); touched = 0; render(); };
 $('unmine').onclick = () => { mine = null; put('mine', null); $('opDlg').close(); render(); };
 $('clearFix').onclick = () => { fixes = {}; $('opDlg').close(); rebuild(); };
 document.querySelectorAll('[data-x]').forEach(b => b.onclick = () => b.closest('dialog').close());
@@ -298,16 +318,16 @@ $('install').onclick = () => { prompt?.prompt(); $('install').hidden = true; $('
 /* ---------- Demo ride: invented GPS points, nothing saved ---------- */
 $('demo').onclick = () => {
   $('opDlg').close(); clearInterval(demo);
-  live = new Tracker(STATIONS, ROUTES); drawn = ''; touched = 0; rang = null; $('line').value = '';
-  const codes = ROUTES[0][2].slice(8, 16), pts = []; let t = Date.now();
+  live = new Tracker(STATIONS, ROUTES); live.trip = COMMUTE; drawn = ''; touched = 0; rang = null; $('line').value = '';
+  const all = ROUTES.find(r => r[0] === COMMUTE[0])[2], codes = all.slice(all.indexOf(COMMUTE[2]), all.indexOf(COMMUTE[1]) + 1).reverse(), pts = []; let t = Date.now();
   codes.forEach((c, i) => {
     const a = live.st[c], b = live.st[codes[i + 1]];
     for (let k = 0; k < 5; k++) pts.push([a.lat, a.lon, 0]);
-    if (b) { const n = Math.round(metres(a.lat, a.lon, b.lat, b.lon) / 60); for (let k = 1; k < n; k++) pts.push([a.lat + (b.lat - a.lat) * k / n, a.lon + (b.lon - a.lon) * k / n, 15]); }
+    if (b) { const n = Math.round(metres(a.lat, a.lon, b.lat, b.lon) / 90); for (let k = 1; k < n; k++) pts.push([a.lat + (b.lat - a.lat) * k / n, a.lon + (b.lon - a.lon) * k / n, 15]); }
   });
   let i = 0;
-  const tick = () => { if (i >= pts.length) return endDemo(); const p = pts[i++]; t += 4000; live.update({ lat: p[0], lon: p[1], acc: 15, speed: p[2], t }); render(); foot(); };
-  demo = setInterval(tick, 400); tick();
+  const tick = () => { if (i >= pts.length) return endDemo(); const p = pts[i++]; t += 6000; live.update({ lat: p[0], lon: p[1], acc: 15, speed: p[2], t }); render(); foot(); };
+  demo = setInterval(tick, 300); tick();
 };
 function endDemo() { clearInterval(demo); demo = null; live = real; drawn = ''; $('line').value = live.pin || ''; if (!live.last && watch == null) board('Mumbai local', 'Which station?', 'Uses only GPS, so it works without internet.', 'Find my station'); render(); foot(); }
 $('demoOff').onclick = endDemo;
@@ -319,11 +339,13 @@ function foot() {
   if (demo) t = 'Demo ride, not your real location';
   else if (error === 'denied') t = 'Location is not allowed';
   else if (watch == null) t = 'Location is not on yet';
-  else if (!lastFix) t = 'Looking for GPS';
+  else if (!fresh) t = 'Looking for GPS';
   else if (age > 20) { bad = true; t = `No GPS for ${age < 90 ? age + ' s' : Math.round(age / 60) + ' min'}. This is your last known place.`; }
-  else if (rough) t = 'Only a rough location';
+  else if (real.last?.acc > ROUGH) t = 'Rough location only. Check that Precise Location is on.';
+  else if (!audio && real.last && target(real.state())) t = 'Tap the screen once to turn on the alert sound';
   else t = `GPS on, accurate to ${Math.round(real.last?.acc || 0)} m` + (real.speed > 1.5 ? `, ${Math.round(real.speed * 3.6)} km/h` : '');
   f.className = bad ? 'bad' : ''; $('status').textContent = t;
+  if (!demo && real.last && watch != null && (!fresh || age > 40)) render();
   // Some phones stop sending updates when nothing changes: ask again.
   if (!demo && watch != null && lastFix && age > 10 && Date.now() - asked > 10000) { asked = Date.now(); navigator.geolocation.getCurrentPosition(onFix, () => {}, { ...gps, timeout: 9000 }); }
 }
