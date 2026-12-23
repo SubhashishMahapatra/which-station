@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Which station</title>
+<meta name="description" content="Shows the Mumbai local station you are at, the next one and the one you just left, using only GPS.">
+<meta name="theme-color" content="#ffd21a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Which station">
+<style>
+@font-face{font-family:Anek;src:url(anek.woff2) format('woff2');font-weight:100 800;font-display:swap}
+:root{color-scheme:light dark;--board:#ffd21a;--on:#15130a;--bg:light-dark(#fff,#161614);--ink:light-dark(#15130a,#f4f1e6);--soft:light-dark(#66614f,#aaa593);--line:light-dark(#d9d5c6,#3b3930);--stop:light-dark(#c8201a,#ff6a5e)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;height:100dvh;background:var(--bg);color:var(--ink);font:17px/1.4 Anek,system-ui,sans-serif;overflow:hidden}
+button,select{font:inherit;color:inherit;min-height:44px;cursor:pointer}
+:focus-visible{outline:3px solid var(--stop);outline-offset:2px}
+
+.board{background:var(--board);color:var(--on);padding:calc(env(safe-area-inset-top) + 8px) 0 0}
+.board>*{padding-inline:max(18px,env(safe-area-inset-left))}
+.bar{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.bar select{flex:0 1 auto;max-width:75%;border:0;border-bottom:2px solid var(--on);background:none;border-radius:0;font-size:16px;font-weight:600;text-overflow:ellipsis}
+.bar select option{color:#15130a;background:#fff}
+.bar button{border:0;background:none;font-weight:600;text-decoration:underline;text-underline-offset:4px;padding:0}
+.now{padding-block:14px 16px;min-height:166px}
+.now p{margin:0}
+#kind{font-size:19px;font-weight:600}
+h1{margin:2px 0 4px;font-size:clamp(38px,12.5vw,64px);line-height:1;font-weight:800;letter-spacing:-.01em;overflow-wrap:break-word;text-wrap:balance}
+#meta{font-size:19px;font-weight:500;font-variant-numeric:tabular-nums}
+#go{margin-top:12px;background:var(--on);color:var(--board);border:0;border-radius:6px;padding:4px 22px;font-size:19px;font-weight:700;min-height:52px}
+.sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;background:var(--on);color:#fff;padding-block:12px}
+.sides span{display:block;font-size:14px;color:#d8d2ba}
+.sides b{display:block;font-size:21px;line-height:1.15;font-weight:700}
+#alarm{background:#c8201a;color:#fff;padding-block:10px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:20px;font-weight:700}
+#alarm button{border:2px solid #fff;background:none;border-radius:6px;padding:0 16px;flex:none}
+
+main{flex:1;overflow-y:auto;position:relative;padding:10px 0 20px;overscroll-behavior:contain}
+#list{list-style:none;margin:0;padding:0;position:relative;max-width:640px}
+#list li{height:50px}
+#list button{display:grid;grid-template-columns:64px 26px minmax(0,1fr) auto;align-items:center;width:100%;height:50px;border:0;background:none;text-align:left;padding:0 18px 0 0;position:relative}
+#list time,#list .km{font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums;text-align:right;padding-right:10px}
+#list .km{padding:0}
+#list i{justify-self:center;width:14px;height:14px;border-radius:50%;border:3px solid var(--ink);background:var(--bg);z-index:1}
+#list.track li::before{content:"";position:absolute;left:75px;width:4px;height:50px;background:var(--line)}
+#list.track li:first-of-type::before{height:25px;margin-top:25px}
+#list.track li:last-of-type::before{height:25px}
+#list b{font-weight:500;padding-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#list .past b{color:var(--soft)}#list .past i{border-color:var(--line);background:var(--line)}
+#list .here b{font-weight:800;font-size:20px}
+#list .mine b{color:var(--stop);font-weight:700}#list .mine i{border-color:var(--stop);background:var(--stop)}
+#list em{font-style:normal;font-size:14px;font-weight:600;color:var(--stop)}
+#train{position:absolute;left:62px;top:10px;width:30px;height:30px;margin:0;border-radius:8px;background:var(--board);border:3px solid var(--on);z-index:2;display:grid;place-items:center;transition:transform .5s linear;pointer-events:none}
+#train svg{width:14px;height:14px}
+#intro{padding:8px 18px;max-width:560px}#intro p{margin:0 0 14px}
+footer{border-top:1px solid var(--line);padding:9px 18px calc(env(safe-area-inset-bottom) + 9px);font-size:15px;color:var(--soft);display:flex;justify-content:space-between;align-items:center;gap:12px}
+footer.bad{background:var(--stop);color:light-dark(#fff,#15130a)}
+footer button{border:0;background:none;text-decoration:underline;text-underline-offset:4px;font-weight:600;padding:0;flex:none}
+
+dialog{border:0;border-radius:14px 14px 0 0;margin:auto auto 0;width:100%;max-width:560px;background:var(--bg);color:var(--ink);padding:20px 18px calc(env(safe-area-inset-bottom) + 18px)}
+dialog::backdrop{background:#0009}
+dialog h2{margin:0 0 6px;font-size:26px;line-height:1.1}
+dialog p{margin:0 0 12px;color:var(--soft);font-size:16px}
+dialog button,dialog label{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:52px;border:0;border-top:1px solid var(--line);background:none;text-align:left;padding:6px 0;font-size:18px;font-weight:600}
+dialog input{width:24px;height:24px;accent-color:var(--stop);flex:none}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(max-height:640px){.now{min-height:0;padding-block:6px 10px}h1{font-size:38px}}
+</style>
+</head>
+<body>
+<header class="board">
+  <div class="bar">
+    <select id="line" aria-label="Train line"></select>
+    <button id="opts">Options</button>
+  </div>
+  <div class="now">
+    <p id="kind">Mumbai local</p>
+    <h1 id="name" aria-live="polite">Which station?</h1>
+    <p id="meta">Uses only GPS, so it works without internet.</p>
+    <button id="go">Find my station</button>
+  </div>
+  <div id="alarm" role="alert" hidden><span id="alarmText"></span><button id="alarmOff">OK</button></div>
+  <div class="sides" id="sides" hidden>
+    <div><span id="k1"></span><b id="v1"></b></div>
+    <div><span id="k2"></span><b id="v2"></b></div>
+  </div>
+</header>
+<main id="scroll"><ul id="list"></ul>
+  <div id="intro"><p>Open it on the train and it shows the station you are at, the next one and the one you just left.</p><p>Tap any station in the list to get an alert before it.</p><p>Covers Western to Dahanu Road, Central to Kasara and Khopoli, Harbour, Trans-Harbour, and Vasai to Diva and Panvel. The Uran line and the metro are not included.</p></div></main>
+<footer id="foot"><span id="status">Location is not on yet</span><button id="center" hidden>Show train</button><button id="demoOff" hidden>End demo</button></footer>
+
+<dialog id="stDlg"><h2 id="stName"></h2><p id="stInfo"></p>
+  <button id="stSet"></button><button id="stFix">I am at this station now, save its position</button><button id="stUnfix">Go back to the original position</button><button data-x>Close</button></dialog>
+<dialog id="opDlg"><h2>Options</h2><p id="offline"></p>
+  <button id="install" hidden>Install on this phone</button>
+  <label for="wake">Keep the screen on<input type="checkbox" id="wake"></label>
+  <button id="demo">Try a demo ride, Dadar to Andheri</button>
+  <button id="unmine">Clear my stop</button>
+  <button id="clearFix">Clear station positions I saved</button>
+  <button data-x>Close</button></dialog>
+
+<script src="stations.js"></script>
+<script src="engine.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id), KEY = 'which-station:';
+const get = (k, d) => { try { return JSON.parse(localStorage.getItem(KEY + k)) ?? d; } catch { return d; } };
+const put = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch {} };
+const short = c => c ? live.st[c].name.replace(/ \(.*/, '') : '';
+const far = m => m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`;
+const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+let fixes = get('fixes', {}), mine = get('mine', null);
+let live = new Tracker(STATIONS, ROUTES, fixes);
+live.pin = get('pin', null);
+live.load(get('ride', null), Date.now());
+let real = live, demo = null, watch = null, lastFix = 0, rough = 0, error = '', drawn = '', touched = 0, rang = null, audio = null, lock = null, asked = 0, savedAt = 0;
+
+$('line').innerHTML = '<option value="">Finding the line</option>' + live.routes.map(r => `<option value="${r.id}">${r.name}</option>`).join('');
+$('line').value = live.pin || '';
+$('line').onchange = e => { live.pin = e.target.value || null; if (!demo) put('pin', live.pin); if (live.last) live.choose(); if (!live.pin) live.cur = null, live.last && live.choose(); touched = 0; render(); };
+
+/* ---------- GPS ---------- */
+const gps = { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 };
+function onFix(p) {
+  const c = p.coords;
+  if (Math.abs(Date.now() - p.timestamp) > 6e5 && p.timestamp > 1e12) return;  // an old cached position
+  error = ''; lastFix = Date.now();
+  rough = c.accuracy > 800 ? c.accuracy : 0;
+  if (!rough) {
+    real.update({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, t: lastFix });
+    if (lastFix - savedAt > 5000) { savedAt = lastFix; put('ride', real.save()); }
+  }
+  if (!demo) render();
+}
+function onErr(e) {
+  if (e.code === 1) { error = 'denied'; if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; }
+  else if (!lastFix) error = 'searching';
+  if (!demo) render();
+}
+function start() {
+  if (!window.isSecureContext || !navigator.geolocation) { error = 'insecure'; return render(); }
+  error = 'searching'; put('started', 1);
+  if (watch != null) navigator.geolocation.clearWatch(watch);
+  watch = navigator.geolocation.watchPosition(onFix, onErr, gps);
+  render(); keepAwake();
+}
+$('go').onclick = start;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (real.last) put('ride', real.save()); return; }
+  touched = 0; keepAwake(); if (get('started')) start();
+});
+async function keepAwake() {
+  try { if (get('wake', true) && watch != null && !document.hidden && (!lock || lock.released)) lock = await navigator.wakeLock.request('screen'); } catch {}
+}
+
+/* ---------- Screen ---------- */
+function board(kind, name, meta, go) {
+  $('kind').textContent = kind; if ($('name').textContent !== name) $('name').textContent = name;
+  $('meta').textContent = meta; $('go').hidden = !go; if (go) $('go').textContent = go;
+}
+function sides(k1, v1, k2, v2) { $('sides').hidden = false; $('k1').textContent = k1; $('v1').textContent = v1; $('k2').textContent = k2; $('v2').textContent = v2; }
+
+function render() {
+  $('intro').hidden = !!live.last || watch != null;
+  const s = live.state(), auto = $('line').options[0];
+  auto.textContent = live.cur && s.mode === 'line' && !live.pin ? live.cur.name : 'Finding the line';
+  $('sides').hidden = true;
+  if (!demo && error === 'denied') { board('Location is off', 'Allow location', 'Allow location for this app in your phone settings, then try again.', 'Try again'); return list({ mode: 'none' }); }
+  if (error === 'insecure' && !demo) { board('Cannot use GPS here', 'Open the web link', 'GPS only works when the app is opened from its https address.', null); return list({ mode: 'none' }); }
+  if (s.mode === 'none') {
+    if (rough) board('Only a rough location', 'Turn on precise location', 'The phone is giving an area, not a point. Turn on precise location for this app.', null);
+    else if (watch != null) board('Please wait', 'Finding you', 'With no internet, the first fix can take about a minute. Stay near a door or window.', null);
+    return list(s);
+  }
+  if (s.mode === 'off') {
+    const n = s.near[0];
+    board('Nearest station', short(n.code), `${far(n.d)} away` + (live.pin ? '. You are not on the line you picked.' : ''), null);
+    ring(s); return list(s);
+  }
+  const after = c => { const r = live.cur, i = r.codes.indexOf(c) + s.dir; return r.codes[i] ? short(r.codes[i]) : 'End of the line'; };
+  const orName = c => [c, ...(s.or || [])].map(short).join(' or ');
+  if (!s.dir) {
+    const c = s.at || s.near.find(n => live.cur.codes.includes(n.code))?.code || s.low, d = Math.abs(live.cur.at[live.cur.codes.indexOf(c)] - s.pos);
+    board(s.at ? 'You are at' : 'Nearest station', short(c), s.at ? 'Next station shows once the train moves.' : `${far(d)} away`, null);
+    sides(`Towards ${short(s.first)}`, s.low ? short(s.low) : 'End of the line', `Towards ${short(s.lastStop)}`, s.high ? short(s.high) : 'End of the line');
+  } else {
+    const left = s.prev && live.seen[s.prev] && s.t - live.seen[s.prev] < 36e5 ? `Just left, ${clock(live.seen[s.prev])}` : s.at ? 'Previous station' : 'Just left';
+    const way = `towards ${short(s.towards)}`;
+    if (s.at) {
+      board({ at: 'You are at', entering: 'Now reaching', leaving: 'Now leaving' }[s.phase], short(s.at), mineText(s) || `Going ${way}`, null);
+      sides(s.at ? 'Previous station' : left, s.prev ? short(s.prev) : 'Start of the line', 'Next station', s.next ? orName(s.next) : 'End of the line');
+    } else {
+      const mins = s.nextMin == null ? '' : s.nextMin < 1 ? ', less than a minute' : `, about ${Math.round(s.nextMin)} min`;
+      board('Next station', orName(s.next), far(s.nextM) + mins, null);
+      sides(left, short(s.prev), s.or.length ? `Going` : 'After that', s.or.length ? way : after(s.next));
+      const m = mineText(s); if (m && s.next !== mine) $('meta').textContent += `. ${m}`;
+    }
+  }
+  ring(s); list(s);
+}
+const onCur = c => c && live.cur ? live.cur.codes.find(x => x === c || short(x) === short(c)) : null;
+function mineText(s) {
+  const c = onCur(mine), q = c && live.remaining(c, s);
+  return !q || !q.stops ? '' : `${short(c)} in ${q.stops} ${q.stops > 1 ? 'stations' : 'station'}`;
+}
+function ring(s) {
+  const c = onCur(mine), near = s.mode === 'line' && c && s.dir && ((s.next === c && s.nextM < 1800) || s.at === c);
+  if (!near) { $('alarm').hidden = true; rang = null; return; }
+  $('alarmText').textContent = s.at === c ? `${short(c)}: this is your stop` : `${short(c)} is next. Get ready.`;
+  if (rang === 'off') return;
+  $('alarm').hidden = false;
+  if (!rang) { rang = 'on'; beep(); navigator.vibrate?.([400, 200, 400, 200, 700]); }
+}
+function beep() {
+  if (!audio) return; audio.resume();
+  [0, .35, .7, 1.4, 1.75, 2.1].forEach((d, i) => {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + d;
+    o.frequency.value = i % 3 === 2 ? 1175 : 880; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.5, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .28);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .3);
+  });
+}
+$('alarmOff').onclick = () => { rang = 'off'; $('alarm').hidden = true; };
+
+function list(s) {
+  const ul = $('list');
+  if (s.mode !== 'line') {
+    ul.className = ''; drawn = ''; $('center').hidden = true;
+    ul.innerHTML = s.mode === 'off' ? s.near.map(n => `<li><button data-c="${n.code}"><time></time><i></i><b>${n.name}</b><span class="km">${far(n.d)}</span></button></li>`).join('') : '';
+    return;
+  }
+  const r = live.cur, flip = s.dir < 0, codes = flip ? [...r.codes].reverse() : r.codes, id = r.id + flip, my = onCur(mine);
+  if (drawn !== id) {
+    drawn = id; ul.className = 'track'; touched = 0;
+    ul.innerHTML = codes.map(c => `<li><button data-c="${c}"><time></time><i></i><b>${short(c)}</b><em></em></button></li>`).join('') +
+      '<div id="train"><svg viewBox="0 0 14 14" fill="#15130a"><path d=""/></svg></div>';
+  }
+  const pos = flip ? codes.length - 1 - s.frac : s.frac;
+  [...ul.querySelectorAll('li')].forEach((li, i) => {
+    const c = codes[i], b = li.firstChild;
+    b.className = [s.dir && i < pos - .001 && c !== s.at ? 'past' : '', c === s.at || (!s.at && s.dir && c === s.next) ? 'here' : '', c === my ? 'mine' : ''].join(' ');
+    b.children[0].textContent = live.seen[c] ? clock(live.seen[c]).replace(/\s?[ap]m/i, '') : '';
+    b.children[3].textContent = c === my ? 'My stop' : '';
+  });
+  const tr = $('train'); tr.style.transform = `translateY(${pos * 50}px)`;
+  tr.querySelector('path').setAttribute('d', s.dir ? 'M1 4h12L7 12z' : 'M7 2a5 5 0 1 0 .01 0z');
+  const away = Date.now() - touched < 20000; $('center').hidden = !away;
+  if (!away) { const m = $('scroll'), y = pos * 50 - m.clientHeight * .3; if (Math.abs(m.scrollTop - y) > 8) m.scrollTo({ top: y, behavior: 'smooth' }); }
+}
+for (const e of ['touchmove', 'wheel']) $('scroll').addEventListener(e, () => { touched = Date.now(); $('center').hidden = !live.last || live.state().mode !== 'line'; }, { passive: true });
+$('center').onclick = () => { touched = 0; render(); };
+
+/* ---------- Station sheet ---------- */
+let pick = null;
+$('list').onclick = e => {
+  const b = e.target.closest('[data-c]'); if (!b) return;
+  pick = b.dataset.c; const st = live.st[pick], q = live.last && live.remaining(pick);
+  $('stName').textContent = short(pick);
+  $('stInfo').textContent = (q && q.stops ? `${q.stops} ${q.stops > 1 ? 'stations' : 'station'} ahead, ${far(q.m)}. ` : '') +
+    (fixes[pick] ? 'Using the position you saved.' : st.approx ? 'This position is approximate. If the app shows it late or early, save the exact spot from the platform.' : '');
+  $('stSet').textContent = onCur(mine) === pick || mine === pick ? 'Remove as my stop' : 'Set as my stop and alert me before it';
+  $('stFix').hidden = !!demo || !live.last || Date.now() - lastFix > 15000 || live.last.acc > 60 || metres(live.last.lat, live.last.lon, st.lat, st.lon) > 2000;
+  $('stUnfix').hidden = !fixes[pick];
+  $('stDlg').showModal();
+};
+$('stSet').onclick = () => {
+  mine = onCur(mine) === pick || mine === pick ? null : pick; put('mine', mine); rang = null;
+  try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {}
+  $('stDlg').close(); render();
+};
+function rebuild() {
+  put('fixes', fixes); const old = real, t = new Tracker(STATIONS, ROUTES, fixes); t.pin = old.pin;
+  if (old.last) { t.seen = old.seen; t.update(old.last); t.seen = old.seen; }
+  real = t; if (!demo) live = t; drawn = ''; render();
+}
+$('stFix').onclick = () => { fixes[pick] = [real.last.lat, real.last.lon]; $('stDlg').close(); rebuild(); };
+$('stUnfix').onclick = () => { delete fixes[pick]; $('stDlg').close(); rebuild(); };
+
+/* ---------- Options ---------- */
+$('opts').onclick = async () => {
+  $('wake').checked = get('wake', true); $('unmine').hidden = !mine; $('clearFix').hidden = !Object.keys(fixes).length;
+  let ok = false; try { ok = !!(await caches.match('index.html')) && !!navigator.serviceWorker?.controller; } catch {}
+  $('offline').textContent = ok ? 'Saved on this phone. It opens without internet.' : 'Not saved for offline yet. Keep it open with internet for a few seconds, then close and open it once.';
+  $('opDlg').showModal();
+};
+$('wake').onchange = e => { put('wake', e.target.checked); if (e.target.checked) keepAwake(); else { lock?.release(); lock = null; } };
+$('unmine').onclick = () => { mine = null; put('mine', null); $('opDlg').close(); render(); };
+$('clearFix').onclick = () => { fixes = {}; $('opDlg').close(); rebuild(); };
+document.querySelectorAll('[data-x]').forEach(b => b.onclick = () => b.closest('dialog').close());
+document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
+let prompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; $('install').hidden = false; });
+$('install').onclick = () => { prompt?.prompt(); $('install').hidden = true; $('opDlg').close(); };
+
+/* ---------- Demo ride: invented GPS points, nothing saved ---------- */
+$('demo').onclick = () => {
+  $('opDlg').close(); clearInterval(demo);
+  live = new Tracker(STATIONS, ROUTES); drawn = ''; touched = 0; rang = null; $('line').value = '';
+  const codes = ROUTES[0][2].slice(8, 16), pts = []; let t = Date.now();
+  codes.forEach((c, i) => {
+    const a = live.st[c], b = live.st[codes[i + 1]];
+    for (let k = 0; k < 5; k++) pts.push([a.lat, a.lon, 0]);
+    if (b) { const n = Math.round(metres(a.lat, a.lon, b.lat, b.lon) / 60); for (let k = 1; k < n; k++) pts.push([a.lat + (b.lat - a.lat) * k / n, a.lon + (b.lon - a.lon) * k / n, 15]); }
+  });
+  let i = 0;
+  const tick = () => { if (i >= pts.length) return endDemo(); const p = pts[i++]; t += 4000; live.update({ lat: p[0], lon: p[1], acc: 15, speed: p[2], t }); render(); foot(); };
+  demo = setInterval(tick, 400); tick();
+};
+function endDemo() { clearInterval(demo); demo = null; live = real; drawn = ''; $('line').value = live.pin || ''; if (!live.last && watch == null) board('Mumbai local', 'Which station?', 'Uses only GPS, so it works without internet.', 'Find my station'); render(); foot(); }
+$('demoOff').onclick = endDemo;
+
+/* ---------- Status line ---------- */
+function foot() {
+  const age = Math.round((Date.now() - lastFix) / 1000), f = $('foot'); let t, bad = false;
+  $('demoOff').hidden = !demo;
+  if (demo) t = 'Demo ride, not your real location';
+  else if (error === 'denied') t = 'Location is not allowed';
+  else if (watch == null) t = 'Location is not on yet';
+  else if (!lastFix) t = 'Looking for GPS';
+  else if (age > 20) { bad = true; t = `No GPS for ${age < 90 ? age + ' s' : Math.round(age / 60) + ' min'}. This is your last known place.`; }
+  else if (rough) t = 'Only a rough location';
+  else t = `GPS on, accurate to ${Math.round(real.last?.acc || 0)} m` + (real.speed > 1.5 ? `, ${Math.round(real.speed * 3.6)} km/h` : '');
+  f.className = bad ? 'bad' : ''; $('status').textContent = t;
+  // Some phones stop sending updates when nothing changes: ask again.
+  if (!demo && watch != null && lastFix && age > 10 && Date.now() - asked > 10000) { asked = Date.now(); navigator.geolocation.getCurrentPosition(onFix, () => {}, { ...gps, timeout: 9000 }); }
+}
+setInterval(foot, 1000);
+
+navigator.serviceWorker?.register('sw.js').catch(() => {});
+navigator.storage?.persist?.();
+if (get('started')) start(); else render();
+foot();
+}
+</script>
+</body>
+</html>
