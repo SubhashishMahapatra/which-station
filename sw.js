@@ -1,6 +1,6 @@
 // Saves the app on the phone so it opens without internet.
 // Change VERSION (and the version shown in Options) whenever you change any file.
-const VERSION = 'v4';
+const VERSION = 'v6';
 const NEEDED = ['./', 'stations.js', 'engine.js'];                       // it cannot run without these
 const NICE = ['index.html', 'anek.woff2', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];  // font and icons: fine if one is missing
 const fresh = f => new Request(f, { cache: 'reload' });
