@@ -55,6 +55,7 @@ main{flex:1;overflow-y:auto;position:relative;padding:10px 0 20px;overscroll-beh
 #list em{font-style:normal;font-size:14px;font-weight:600;color:var(--stop)}
 #train{position:absolute;left:62px;top:10px;width:30px;height:30px;margin:0;border-radius:8px;background:var(--board);border:3px solid var(--on);z-index:2;display:grid;place-items:center;transition:transform .5s linear;pointer-events:none}
 #train svg{width:14px;height:14px}
+#ready{font-weight:700}
 #intro{padding:8px 18px;max-width:560px}#intro p{margin:0 0 14px}
 footer{border-top:1px solid var(--line);padding:9px 18px calc(env(safe-area-inset-bottom) + 9px);font-size:15px;color:var(--soft);display:flex;justify-content:space-between;align-items:center;gap:12px}
 footer.bad{background:var(--stop);color:light-dark(#fff,#15130a)}
@@ -89,12 +90,12 @@ dialog input{width:24px;height:24px;accent-color:var(--stop);flex:none}
   </div>
 </header>
 <main id="scroll"><ul id="list"></ul>
-  <div id="intro"><p>Open it on the train and it shows the station you are at, the next one and the one you just left.</p><p>You get an alert before Currey Road on the way in and before Thane on the way home. For a different stop, tap it in the list.</p><p>Covers Western to Dahanu Road, Central to Kasara and Khopoli, Harbour, Trans-Harbour, and Vasai to Diva and Panvel. The Uran line and the metro are not included.</p></div></main>
+  <div id="intro"><p id="ready" role="status"></p><p>Open it on the train and it shows the station you are at, the next one and the one you just left.</p><p>You get an alert before Currey Road on the way in and before Thane on the way home. For a different stop, tap it in the list.</p><p>Covers Western to Dahanu Road, Central to Kasara and Khopoli, Harbour, Trans-Harbour, and Vasai to Diva and Panvel. The Uran line and the metro are not included.</p></div></main>
 <footer id="foot"><span id="status">Location is not on yet</span><button id="center" hidden>Show train</button><button id="demoOff" hidden>End demo</button></footer>
 
 <dialog id="stDlg"><h2 id="stName"></h2><p id="stInfo"></p>
   <button id="stSet"></button><button id="stFix">I am at this station now, save its position</button><button id="stUnfix">Go back to the original position</button><button data-x>Close</button></dialog>
-<dialog id="opDlg"><h2>Options</h2><p id="offline"></p><p>Version 3</p>
+<dialog id="opDlg"><h2>Options</h2><p id="offline"></p><p>Version 4</p>
   <button id="install" hidden>Install on this phone</button>
   <label for="wake">Keep the screen on<input type="checkbox" id="wake"></label>
   <label for="trip">Daily trip alerts, Thane and Currey Road<input type="checkbox" id="trip"></label>
@@ -126,7 +127,8 @@ $('line').value = live.pin || '';
 $('line').onchange = e => { live.pin = e.target.value || null; if (!demo) put('pin', live.pin); if (live.last) live.choose(); if (!live.pin) live.cur = null, live.last && live.choose(); touched = 0; render(); };
 
 /* ---------- GPS ---------- */
-const gps = { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 };
+const gps = { enableHighAccuracy: true, maximumAge: 0 };
+let retry = 0;
 function onFix(p) {
   const c = p.coords;
   // Phones often hand over an old remembered position first. Never treat that as where you are now.
@@ -141,7 +143,12 @@ function onFix(p) {
 }
 function onErr(e) {
   if (e.code === 1) { error = 'denied'; if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; }
-  else if (!lastFix) error = 'searching';
+  else {
+    if (!lastFix) error = 'searching';
+    // Without internet the phone often says "unavailable" at first, and some then stop trying. Ask again.
+    clearTimeout(retry);
+    retry = setTimeout(() => { if (watch != null && Date.now() - lastFix > 4000) { navigator.geolocation.clearWatch(watch); watch = navigator.geolocation.watchPosition(onFix, onErr, gps); } }, 5000);
+  }
   if (!demo) render();
 }
 function start() {
@@ -300,8 +307,7 @@ $('stUnfix').onclick = () => { delete fixes[pick]; $('stDlg').close(); rebuild()
 /* ---------- Options ---------- */
 $('opts').onclick = async () => {
   $('wake').checked = get('wake', true); $('trip').checked = !!real.trip; $('unmine').hidden = !mine; $('flip').hidden = !!demo || !fresh || !live.state().dir; $('clearFix').hidden = !Object.keys(fixes).length;
-  let ok = false; try { ok = !!(await caches.match('index.html')) && !!navigator.serviceWorker?.controller; } catch {}
-  $('offline').textContent = ok ? 'Saved on this phone. It opens without internet.' : 'Not saved for offline yet. Keep it open with internet for a few seconds, then close and open it once.';
+  await checkSaved(); $('offline').textContent = savedText;
   $('opDlg').showModal();
 };
 $('wake').onchange = e => { put('wake', e.target.checked); if (e.target.checked) keepAwake(); else { lock?.release(); lock = null; } };
@@ -338,6 +344,7 @@ function foot() {
   $('demoOff').hidden = !demo;
   if (demo) t = 'Demo ride, not your real location';
   else if (error === 'denied') t = 'Location is not allowed';
+  else if (!saved && savedText && navigator.onLine) t = 'Saving for offline, keep this open';
   else if (watch == null) t = 'Location is not on yet';
   else if (!fresh) t = 'Looking for GPS';
   else if (age > 20) { bad = true; t = `No GPS for ${age < 90 ? age + ' s' : Math.round(age / 60) + ' min'}. This is your last known place.`; }
@@ -351,7 +358,32 @@ function foot() {
 }
 setInterval(foot, 1000);
 
-navigator.serviceWorker?.register('sw.js').catch(() => {});
+/* ---------- Saving for offline, with the reason on screen if it fails ---------- */
+let saved = false, savedText = '', swError = '';
+async function checkSaved() {
+  try {
+    const need = ['./', 'stations.js', 'engine.js'], have = await Promise.all(need.map(f => caches.match(new URL(f, location.href).href)));
+    saved = !!(await navigator.serviceWorker.getRegistration())?.active && have.every(Boolean);
+  } catch { saved = false; }
+  savedText = saved ? 'Ready offline: saved on this phone.'
+    : !('serviceWorker' in navigator) ? 'Cannot be saved for offline in this browser. Open the link in Safari and add it to the Home Screen from there.'
+    : swError ? `Not saved for offline. ${swError}`
+    : navigator.onLine ? 'Saving for offline. Keep this open with internet.' : 'Not saved for offline yet. Open it once from this icon with internet on.';
+  $('ready').textContent = savedText;
+}
+async function saveOffline() {
+  try { await navigator.serviceWorker.register('sw.js'); swError = ''; }
+  catch (e) { swError = navigator.onLine ? `The phone said: ${e.message}` : ''; }
+  for (let i = 0; i < 40 && !saved; i++) {
+    await checkSaved(); foot(); if (saved) return;
+    if (i === 15 && !swError && navigator.onLine) {      // say which file is missing on the server
+      for (const f of ['sw.js', 'stations.js', 'engine.js']) try { const q = await fetch(f, { cache: 'no-store' }); if (!q.ok) swError = `${f} is missing on the site (${q.status}).`; } catch {}
+    }
+    await new Promise(k => setTimeout(k, 1000));
+  }
+}
+if ('serviceWorker' in navigator) saveOffline(); else checkSaved();
+addEventListener('online', () => { if (!saved && 'serviceWorker' in navigator) saveOffline(); });
 navigator.storage?.persist?.();
 if (get('started')) start(); else render();
 foot();
